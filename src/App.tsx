@@ -11,13 +11,29 @@ type Progress = { session_id: string; user_id: string; completed_at: string | nu
 type Answers = { session_id: string; user_id: string; self_answers: string[]; partner_guesses: string[] }
 
 const EMOJI = ['😔', '😕', '😐', '🙂', '😍']
-const QUESTIONS = [
-  { q: 'Pour une soirée idéale, je préfère…', options: ['Un film et un plaid', 'Sortir et découvrir', 'Un dîner aux chandelles', 'Une soirée improvisée'] },
-  { q: 'Le cadeau qui me ferait le plus plaisir…', options: ['Une lettre personnelle', 'Une expérience à deux', 'Une petite attention surprise', 'Quelque chose dont je rêve'] },
-  { q: 'Pour me remonter le moral, il faut…', options: ['Me faire rire', 'M’écouter', 'Me prendre dans tes bras', 'Me laisser un peu de temps'] },
-  { q: 'Mon voyage idéal serait…', options: ['La plage', 'La montagne', 'Une grande ville', 'Un endroit calme et isolé'] },
-  { q: 'Ce que j’aime le plus dans notre relation…', options: ['Notre complicité', 'Nos conversations', 'Nos aventures', 'Notre tendresse'] }
-]
+const GAME_LIBRARY: Record<string, { title: string; questions: { q: string; options: string[] }[] }> = {
+  compatibility: { title: 'Qui connaît le mieux l’autre ?', questions: [
+    { q: 'Pour une soirée idéale, je préfère…', options: ['Un film et un plaid', 'Sortir et découvrir', 'Un dîner aux chandelles', 'Une soirée improvisée'] },
+    { q: 'Le cadeau qui me ferait le plus plaisir…', options: ['Une lettre personnelle', 'Une expérience à deux', 'Une petite attention surprise', 'Quelque chose dont je rêve'] },
+    { q: 'Pour me remonter le moral, il faut…', options: ['Me faire rire', 'M’écouter', 'Me prendre dans tes bras', 'Me laisser un peu de temps'] },
+    { q: 'Mon voyage idéal serait…', options: ['La plage', 'La montagne', 'Une grande ville', 'Un endroit calme et isolé'] },
+    { q: 'Ce que j’aime le plus dans notre relation…', options: ['Notre complicité', 'Nos conversations', 'Nos aventures', 'Notre tendresse'] }
+  ] },
+  preferences: { title: 'Tu préfères ?', questions: [
+    { q: 'Une escapade à deux ?', options: ['Week-end à la mer', 'Cabane en montagne', 'Grande ville', 'Road trip surprise'] },
+    { q: 'Notre soirée parfaite ?', options: ['Restaurant chic', 'Cuisine à la maison', 'Cinéma', 'Balade sous les étoiles'] },
+    { q: 'Une surprise romantique ?', options: ['Une lettre', 'Un cadeau', 'Un voyage', 'Un moment inattendu'] },
+    { q: 'Pour communiquer ?', options: ['Longs appels', 'Messages toute la journée', 'Notes vocales', 'Se parler en face'] },
+    { q: 'Un dimanche ensemble ?', options: ['Rester au lit', 'Sortir explorer', 'Voir des amis', 'Faire une activité'] }
+  ] },
+  deep: { title: 'Questions profondes', questions: [
+    { q: 'Qu’est-ce qui me rassure le plus ?', options: ['Les paroles', 'Les gestes', 'La présence', 'La confiance'] },
+    { q: 'Dans notre relation, je valorise surtout…', options: ['L’honnêteté', 'La tendresse', 'La liberté', 'Le soutien'] },
+    { q: 'Quand je traverse une difficulté, j’ai besoin…', options: ['D’écoute', 'De conseils', 'De temps seul', 'D’encouragements'] },
+    { q: 'Ce qui construit une relation durable…', options: ['La communication', 'Le respect', 'Les projets communs', 'Les petites attentions'] },
+    { q: 'Un rêve que j’aimerais partager…', options: ['Voyager ensemble', 'Construire un foyer', 'Créer un projet', 'Découvrir le monde'] }
+  ] }
+}
 
 export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined)
@@ -61,12 +77,12 @@ function Private({ session }: { session: Session }) {
   const uid = session.user.id; const [space, setSpace] = useState<Space | null | undefined>(undefined); const [error, setError] = useState('')
   async function load() {
     setError('')
-    // Cette fonction SQL SECURITY DEFINER lit l'espace du compte connecté
-    // sans être bloquée par une policy RLS trop restrictive sur duo_members.
-    const { data, error: spaceError } = await sb.rpc('duo_get_my_space')
+    const { data: member, error: memberError } = await sb.from('duo_members').select('space_id').eq('user_id', uid).maybeSingle()
+    if (memberError) { setError(memberError.message); setSpace(null); return }
+    if (!member) { setSpace(null); return }
+    const { data, error: spaceError } = await sb.from('duo_spaces').select('id,name,created_at').eq('id', member.space_id).single()
     if (spaceError) { setError(spaceError.message); setSpace(null); return }
-    const found = Array.isArray(data) ? data[0] : data
-    setSpace(found ?? null)
+    setSpace(data)
   }
   useEffect(() => { load() }, [uid])
   if (space === undefined) return <div className="center">Chargement de ton espace…</div>
@@ -86,7 +102,7 @@ function Shell({ space, uid }: { space: Space; uid: string }) {
   const [tab, setTab] = useState<'home' | 'games' | 'chat' | 'story' | 'mood' | 'me'>('home')
   const tabs = [['home', 'Accueil', '✦'], ['games', 'Jeux', '♡'], ['chat', 'Messages', '✉'], ['story', 'Histoire', '❖'], ['mood', 'Humeur', '☾'], ['me', 'Profil', '●']] as const
   return <div className="shell"><div className="view">
-    {tab === 'home' && <Home space={space} onGames={() => setTab('games')} />}
+    {tab === 'home' && <Home space={space} onGames={() => setTab('games')} onChat={() => setTab('chat')} onStory={() => setTab('story')} />}
     {tab === 'games' && <Games space={space} uid={uid} />}
     {tab === 'chat' && <Chat space={space} uid={uid} />}
     {tab === 'story' && <Story space={space} uid={uid} />}
@@ -95,19 +111,19 @@ function Shell({ space, uid }: { space: Space; uid: string }) {
   </div><nav className="tabbar">{tabs.map(([key, label, symbol]) => <button key={key} className={tab === key ? 'on' : ''} onClick={() => setTab(key)}><span>{symbol}</span>{label}</button>)}</nav></div>
 }
 
-function Home({ space, onGames }: { space: Space; onGames: () => void }) {
+function Home({ space, onGames, onChat, onStory }: { space: Space; onGames: () => void; onChat: () => void; onStory: () => void }) {
   const [today] = useState(new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }))
   return <section className="home-page"><div className="topline"><span className="eyebrow">VOTRE ESPACE PRIVÉ</span><span className="date-pill">{today}</span></div>
     <div className="hero hero-new"><div className="hero-orbit">♡</div><p className="names">Bienvenue dans</p><h1 className="logo">{space.name}</h1><p className="hero-sub">Un petit monde qui n'appartient qu'à vous deux.</p><div className="hero-footer"><span>✦</span><span>À deux, tout prend une autre dimension</span><span>✦</span></div></div>
     <div className="section-heading"><div><span className="eyebrow">À FAIRE ENSEMBLE</span><h2>Votre moment à deux</h2></div></div>
     <button className="feature-card game-feature" onClick={onGames}><span className="feature-icon">♡</span><span className="feature-copy"><b>Un jeu pour mieux se connaître</b><small>Répondez chacun à votre rythme, découvrez vos résultats ensemble.</small></span><span className="feature-arrow">↗</span></button>
-    <div className="quick-grid"><div className="mini-card"><span>✉</span><b>Un mot doux</b><small>Envoyez un message</small></div><div className="mini-card"><span>✧</span><b>Un souvenir</b><small>Ajoutez un moment</small></div></div>
+    <div className="quick-grid"><button className="mini-card mini-action" onClick={onChat}><span>✉</span><b>Un mot doux</b><small>Ouvrir vos messages</small></button><button className="mini-card mini-action" onClick={onStory}><span>✧</span><b>Un souvenir</b><small>Ajouter un moment</small></button></div>
     <p className="home-quote">« Les plus belles histoires se construisent dans les petits moments. »</p>
   </section>
 }
 
 function Games({ space, uid }: { space: Space; uid: string }) {
-  const [games, setGames] = useState<Game[]>([]); const [progress, setProgress] = useState<Progress[]>([]); const [active, setActive] = useState<Game | null>(null); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false)
+  const [games, setGames] = useState<Game[]>([]); const [progress, setProgress] = useState<Progress[]>([]); const [active, setActive] = useState<Game | null>(null); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false); const [gameType, setGameType] = useState('compatibility')
   async function load() {
     const { data, error } = await sb.from('duo_game_sessions').select('id,space_id,title,game_type,created_by,created_at').eq('space_id', space.id).order('created_at', { ascending: false })
     if (error) { setErr(error.message); return }
@@ -118,7 +134,8 @@ function Games({ space, uid }: { space: Space; uid: string }) {
   async function createGame() {
     setErr(''); setBusy(true)
     try {
-      const { data, error } = await sb.from('duo_game_sessions').insert({ space_id: space.id, title: 'Qui connaît le mieux l’autre ?', game_type: 'compatibility', created_by: uid }).select('id,space_id,title,game_type,created_by,created_at').single()
+      const chosen = GAME_LIBRARY[gameType] ?? GAME_LIBRARY.compatibility
+      const { data, error } = await sb.from('duo_game_sessions').insert({ space_id: space.id, title: chosen.title, game_type: gameType, created_by: uid }).select('id,space_id,title,game_type,created_by,created_at').single()
       if (error) { setErr(error.message); return }
       const { error: pe } = await sb.from('duo_game_progress').insert({ session_id: data.id, user_id: uid })
       if (pe) { setErr(pe.message); return }
@@ -133,7 +150,7 @@ function Games({ space, uid }: { space: Space; uid: string }) {
   }
   if (active) return <GamePlay game={active} uid={uid} onBack={() => { setActive(null); load() }} />
   return <section className="games-page"><div className="page-intro"><span className="eyebrow">COMPLICITÉ & DÉCOUVERTE</span><h2>Vos jeux à deux</h2><p>Pas besoin d'être connectés en même temps. Chacun joue quand il le souhaite.</p></div>
-    <div className="game-cover"><div className="game-cover-art"><span>♡</span><i>✦</i><b>DUO</b></div><div className="game-cover-text"><span className="eyebrow">LE JEU DU MOMENT</span><h3>Qui connaît le mieux l’autre ?</h3><p>Devinez les réponses de votre partenaire et découvrez votre complicité.</p><button className="btn" onClick={createGame} disabled={busy}>{busy ? 'Préparation…' : 'Créer une partie'}</button></div></div>
+    <div className="game-cover"><div className="game-cover-art"><span>♡</span><i>✦</i><b>DUO</b></div><div className="game-cover-text"><span className="eyebrow">CHOISIS TON JEU</span><h3>{(GAME_LIBRARY[gameType] ?? GAME_LIBRARY.compatibility).title}</h3><p>Chacun répond à son rythme. Les réponses restent privées jusqu’à ce que vous ayez tous les deux terminé.</p><select className="game-select" value={gameType} onChange={e => setGameType(e.target.value)}><option value="compatibility">Qui connaît le mieux l’autre ?</option><option value="preferences">Tu préfères ?</option><option value="deep">Questions profondes</option></select><button className="btn" onClick={createGame} disabled={busy}>{busy ? 'Préparation…' : 'Créer une partie'}</button></div></div>
     <div className="section-heading"><div><span className="eyebrow">VOTRE HISTORIQUE</span><h2>Parties partagées</h2></div></div>
     {games.length === 0 ? <div className="empty-state"><span>✧</span><b>Votre première partie vous attend</b><p>Créez une partie. Votre partenaire pourra la rejoindre depuis son compte.</p></div> : <div className="game-list">{games.map(g => { const gp = progress.filter(p => p.session_id === g.id); const done = gp.filter(p => p.completed_at).length; const mine = gp.find(p => p.user_id === uid); return <button className="game-row" key={g.id} onClick={() => openGame(g)}><span className="game-row-icon">♡</span><span className="game-row-copy"><b>{g.title}</b><small>{done === 2 ? 'Vos réponses sont prêtes à être comparées' : done === 1 ? 'Une réponse terminée · en attente de l’autre' : 'Partie en cours · jouez à votre rythme'}</small></span><span className="game-status">{mine?.completed_at ? 'Terminé' : 'Jouer'} ↗</span></button> })}</div>}
     {err && <p className="note err">{err}</p>}
@@ -141,7 +158,8 @@ function Games({ space, uid }: { space: Space; uid: string }) {
 }
 
 function GamePlay({ game, uid, onBack }: { game: Game; uid: string; onBack: () => void }) {
-  const [step, setStep] = useState(0); const [selfAnswers, setSelfAnswers] = useState<string[]>(Array(QUESTIONS.length).fill('')); const [guesses, setGuesses] = useState<string[]>(Array(QUESTIONS.length).fill(''))
+  const questions = (GAME_LIBRARY[game.game_type] ?? GAME_LIBRARY.compatibility).questions
+  const [step, setStep] = useState(0); const [selfAnswers, setSelfAnswers] = useState<string[]>(Array(questions.length).fill('')); const [guesses, setGuesses] = useState<string[]>(Array(questions.length).fill(''))
   const [progress, setProgress] = useState<Progress[]>([]); const [answers, setAnswers] = useState<Answers[]>([]); const [done, setDone] = useState(false); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false)
   async function load() {
     const { data: p, error: pe } = await sb.from('duo_game_progress').select('session_id,user_id,completed_at,score').eq('session_id', game.id)
@@ -172,12 +190,12 @@ function GamePlay({ game, uid, onBack }: { game: Game; uid: string; onBack: () =
   const partner = answers.find(a => a.user_id !== uid)
   const mine = answers.find(a => a.user_id === uid)
   const score = partner && mine ? partner.self_answers.reduce((n, answer, i) => n + (mine.partner_guesses[i] === answer ? 1 : 0), 0) : 0
-  if (done && bothDone && partner && mine) return <section className="game-play"><button className="back-link" onClick={onBack}>← Retour aux jeux</button><div className="result-card"><span className="eyebrow">VOTRE RÉSULTAT</span><div className="result-heart">♡</div><h2>{score}/{QUESTIONS.length}</h2><p>Tu as deviné {score} réponse{score > 1 ? 's' : ''} de ton partenaire !</p><div className="result-lines">{QUESTIONS.map((q, i) => <div key={q.q} className="result-line"><b>{q.q}</b><small>Sa réponse : {partner.self_answers[i]}</small><small>Ta prédiction : {mine.partner_guesses[i]}</small><span>{mine.partner_guesses[i] === partner.self_answers[i] ? '✓' : '♡'}</span></div>)}</div></div></section>
+  if (done && bothDone && partner && mine) return <section className="game-play"><button className="back-link" onClick={onBack}>← Retour aux jeux</button><div className="result-card"><span className="eyebrow">VOTRE RÉSULTAT</span><div className="result-heart">♡</div><h2>{score}/{questions.length}</h2><p>Tu as deviné {score} réponse{score > 1 ? 's' : ''} de ton partenaire !</p><div className="result-lines">{questions.map((q, i) => <div key={q.q} className="result-line"><b>{q.q}</b><small>Sa réponse : {partner.self_answers[i]}</small><small>Ta prédiction : {mine.partner_guesses[i]}</small><span>{mine.partner_guesses[i] === partner.self_answers[i] ? '✓' : '♡'}</span></div>)}</div></div></section>
   if (done) return <section className="game-play"><button className="back-link" onClick={onBack}>← Retour aux jeux</button><div className="waiting-card"><span className="waiting-heart">♡</span><h2>À toi de patienter…</h2><p>Tes réponses sont enregistrées. Ton partenaire peut jouer quand il le souhaite. Vous découvrirez vos résultats lorsque vous aurez tous les deux terminé.</p><div className="waiting-dots"><i></i><i></i><i></i></div></div></section>
-  return <section className="game-play"><button className="back-link" onClick={onBack}>← Retour aux jeux</button><div className="page-intro"><span className="eyebrow">PARTIE PRIVÉE</span><h2>Qui connaît le mieux l’autre ?</h2><p>Réponds d'abord pour toi, puis devine ce que ton partenaire répondrait.</p></div>
+  return <section className="game-play"><button className="back-link" onClick={onBack}>← Retour aux jeux</button><div className="page-intro"><span className="eyebrow">PARTIE PRIVÉE</span><h2>{game.title}</h2><p>Réponds d'abord pour toi, puis devine ce que ton partenaire répondrait.</p></div>
     <div className="step-switch"><button className={step === 0 ? 'selected' : ''} onClick={() => setStep(0)}>① Mes réponses</button><button className={step === 1 ? 'selected' : ''} onClick={() => setStep(1)}>② Mes prédictions</button></div>
-    <div className="question-card"><span className="eyebrow">QUESTION {QUESTIONS.findIndex((q, i) => (step === 0 ? !selfAnswers[i] : !guesses[i])) + 1 || QUESTIONS.length} / {QUESTIONS.length}</span><h3>{QUESTIONS.find((q, i) => !(step === 0 ? selfAnswers[i] : guesses[i]))?.q || 'Toutes les réponses sont prêtes !'}</h3>
-      {QUESTIONS.map((q, i) => <div className="answer-question" key={q.q}><b>{i + 1}. {q.q}</b><div className="answer-options">{q.options.map(opt => <button key={opt} className={(step === 0 ? selfAnswers[i] : guesses[i]) === opt ? 'chosen' : ''} onClick={() => { if (step === 0) setSelfAnswers(old => old.map((v, n) => n === i ? opt : v)); else setGuesses(old => old.map((v, n) => n === i ? opt : v)) }}>{opt}</button>)}</div></div>)}
+    <div className="question-card"><span className="eyebrow">QUESTION {questions.findIndex((q, i) => (step === 0 ? !selfAnswers[i] : !guesses[i])) + 1 || questions.length} / {questions.length}</span><h3>{questions.find((q, i) => !(step === 0 ? selfAnswers[i] : guesses[i]))?.q || 'Toutes les réponses sont prêtes !'}</h3>
+      {questions.map((q, i) => <div className="answer-question" key={q.q}><b>{i + 1}. {q.q}</b><div className="answer-options">{q.options.map(opt => <button key={opt} className={(step === 0 ? selfAnswers[i] : guesses[i]) === opt ? 'chosen' : ''} onClick={() => { if (step === 0) setSelfAnswers(old => old.map((v, n) => n === i ? opt : v)); else setGuesses(old => old.map((v, n) => n === i ? opt : v)) }}>{opt}</button>)}</div></div>)}
     </div>
     {err && <p className="note err">{err}</p>}<button className="btn finish-btn" onClick={finish} disabled={busy}>{busy ? 'Enregistrement…' : 'Terminer ma partie'}</button>
   </section>
