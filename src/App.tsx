@@ -213,17 +213,21 @@ function Chat({ space, uid }: { space: Space; uid: string }) {
       if (!data || data.length === 0) await sb.from('duo_typing').insert({ space_id: space.id, user_id: uid, updated_at: value })
     } catch { /* ignoré */ }
   }
+  // On ne compare plus les horloges des deux téléphones : on regarde si la valeur a CHANGÉ récemment.
+  const seen = useRef({ value: '', at: 0 })
   async function checkPartner() {
     try {
       const { data } = await sb.from('duo_typing').select('updated_at').eq('space_id', space.id).neq('user_id', uid).order('updated_at', { ascending: false }).limit(1)
-      const t = data?.[0]?.updated_at ? Date.parse(data[0].updated_at) : 0
-      setPartnerTyping(Date.now() - t < 4000)
+      const v = data?.[0]?.updated_at ?? ''
+      if (v !== seen.current.value) seen.current = { value: v, at: Date.now() }
+      const stopped = !v || Date.parse(v) < 86400000
+      setPartnerTyping(!stopped && Date.now() - seen.current.at < 4500)
     } catch { /* ignoré */ }
   }
   useEffect(() => {
     load()
     const channel = sb.channel(`duo-messages-${space.id}`).on('postgres_changes', { event: '*', schema: 'public', table: 'duo_messages', filter: `space_id=eq.${space.id}` }, load).subscribe()
-    const timer = setInterval(checkPartner, 2000)
+    const timer = setInterval(checkPartner, 1500)
     return () => { clearInterval(timer); sb.removeChannel(channel); ping(new Date(0).toISOString()) }
   }, [space.id])
   useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }) }, [list.length, partnerTyping])
