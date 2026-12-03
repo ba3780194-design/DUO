@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, FormEvent } from 'react'
-import type { Session } from '@supabase/supabase-js'
+import type { Session } from '@supabase/supabase-js' 
 import { supabase as sb } from './supabase'
 
 type Couple = { id: string; name: string | null; met_on: string | null }
