@@ -61,12 +61,12 @@ function Private({ session }: { session: Session }) {
   const uid = session.user.id; const [space, setSpace] = useState<Space | null | undefined>(undefined); const [error, setError] = useState('')
   async function load() {
     setError('')
-    const { data: member, error: memberError } = await sb.from('duo_members').select('space_id').eq('user_id', uid).maybeSingle()
-    if (memberError) { setError(memberError.message); setSpace(null); return }
-    if (!member) { setSpace(null); return }
-    const { data, error: spaceError } = await sb.from('duo_spaces').select('id,name,created_at').eq('id', member.space_id).single()
+    // Cette fonction SQL SECURITY DEFINER lit l'espace du compte connecté
+    // sans être bloquée par une policy RLS trop restrictive sur duo_members.
+    const { data, error: spaceError } = await sb.rpc('duo_get_my_space')
     if (spaceError) { setError(spaceError.message); setSpace(null); return }
-    setSpace(data)
+    const found = Array.isArray(data) ? data[0] : data
+    setSpace(found ?? null)
   }
   useEffect(() => { load() }, [uid])
   if (space === undefined) return <div className="center">Chargement de ton espace…</div>
