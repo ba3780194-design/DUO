@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase as sb } from './supabase'
+import { registerSW, useInstall, isIOS, isStandalone, pushSupported, hasSubscription, enablePush, disablePush } from './push'
 
 type Space = { id: string; name: string; created_at: string }
 type Msg = { id: string; sender_id: string; content: string; created_at: string }
@@ -37,6 +38,7 @@ const GAME_LIBRARY: Record<string, { title: string; questions: { q: string; opti
 
 export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined)
+  useEffect(() => { registerSW() }, [])
   useEffect(() => {
     sb.auth.getSession().then(({ data }) => setSession(data.session))
     const { data } = sb.auth.onAuthStateChange((_event, s) => setSession(s))
@@ -87,7 +89,7 @@ function Private({ session }: { session: Session }) {
   useEffect(() => { load() }, [uid])
   if (space === undefined) return <div className="center">Chargement de ton espace…</div>
   if (!space) return <Setup onDone={load} error={error} />
-  return <Shell space={space} uid={uid} />
+  return <Shell space={space} uid={uid} name={String(session.user.user_metadata?.display_name ?? '')} onLeft={load} />
 }
 
 function Setup({ onDone, error: initialError }: { onDone: () => void; error: string }) {
@@ -98,8 +100,11 @@ function Setup({ onDone, error: initialError }: { onDone: () => void; error: str
   return <main className="auth"><h1 className="logo">DUO</h1><p className="tag">Votre histoire commence ici.</p><form className="card" onSubmit={create}><h2>Créer notre univers</h2><input placeholder="Nom de votre espace" value={name} onChange={e => setName(e.target.value)} required /><button className="btn" disabled={busy}>Créer mon espace</button></form><form className="card" onSubmit={join}><h2>Rejoindre mon partenaire</h2><input placeholder="Code d'invitation" value={code} onChange={e => setCode(e.target.value)} required /><button className="btn ghost" disabled={busy}>Rejoindre</button></form>{err && <p className="note err">{err}</p>}<a className="note" onClick={() => sb.auth.signOut()}>Se déconnecter</a></main>
 }
 
-function Shell({ space, uid }: { space: Space; uid: string }) {
-  const [tab, setTab] = useState<'home' | 'games' | 'chat' | 'story' | 'mood' | 'me'>('home')
+const TABS = ['home', 'games', 'chat', 'story', 'mood', 'me'] as const
+type Tab = typeof TABS[number]
+function initialTab(): Tab { const t = new URLSearchParams(location.search).get('tab') ?? ''; return (TABS as readonly string[]).includes(t) ? (t as Tab) : 'home' }
+function Shell({ space, uid, name, onLeft }: { space: Space; uid: string; name: string; onLeft: () => void }) {
+  const [tab, setTab] = useState<Tab>(initialTab())
   const tabs = [['home', 'Accueil', '✦'], ['games', 'Jeux', '♡'], ['chat', 'Messages', '✉'], ['story', 'Histoire', '❖'], ['mood', 'Humeur', '☾'], ['me', 'Profil', '●']] as const
   return <div className="shell"><div className="view">
     {tab === 'home' && <Home space={space} onGames={() => setTab('games')} onChat={() => setTab('chat')} onStory={() => setTab('story')} />}
@@ -107,7 +112,7 @@ function Shell({ space, uid }: { space: Space; uid: string }) {
     {tab === 'chat' && <Chat space={space} uid={uid} />}
     {tab === 'story' && <Story space={space} uid={uid} />}
     {tab === 'mood' && <Moods space={space} uid={uid} />}
-    {tab === 'me' && <Me />}
+    {tab === 'me' && <Me name0={name} onLeft={onLeft} />}
   </div><nav className="tabbar">{tabs.map(([key, label, symbol]) => <button key={key} className={tab === key ? 'on' : ''} onClick={() => setTab(key)}><span>{symbol}</span>{label}</button>)}</nav></div>
 }
 
@@ -261,4 +266,30 @@ function Moods({ space, uid }: { space: Space; uid: string }) {
   return <section><div className="page-intro"><span className="eyebrow">PRENDRE DES NOUVELLES</span><h2>Notre humeur</h2><p>Un petit signe pour dire comment tu te sens aujourd'hui.</p></div><div className="card mood-card"><p>Comment te sens-tu aujourd'hui ?</p><div className="moods">{EMOJI.map(emoji => <button key={emoji} onClick={() => pick(emoji)} aria-label={`Choisir ${emoji}`}>{emoji}</button>)}</div></div>{err && <p className="note err">{err}</p>}<ul className="hist">{rows.map(row => <li key={row.id}><span>{row.mood}</span><b>{row.user_id === uid ? 'Moi' : 'Mon partenaire'}</b><time>{new Date(row.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</time></li>)}</ul></section>
 }
 
-function Me() { return <section><div className="page-intro"><span className="eyebrow">VOTRE COMPTE</span><h2>Mon profil</h2></div><div className="card"><p>Ton compte DUO est actif.</p><p className="note">Ton espace privé est accessible uniquement à ses membres.</p></div><button className="btn ghost" onClick={() => sb.auth.signOut()}>Se déconnecter</button></section> }
+function Me({ name0, onLeft }: { name0: string; onLeft: () => void }) {
+  const [name, setName] = useState(name0); const [msg, setMsg] = useState(''); const [err, setErr] = useState('')
+  const [pushOn, setPushOn] = useState(false); const [busy, setBusy] = useState(false)
+  const inst = useInstall()
+  useEffect(() => { if (pushSupported() && Notification.permission === 'granted') hasSubscription().then(setPushOn).catch(() => {}) }, [])
+  async function saveName(e: FormEvent) { e.preventDefault(); setErr(''); setMsg(''); const { error } = await sb.auth.updateUser({ data: { display_name: name.trim() } }); if (error) setErr(error.message); else setMsg('Pseudo enregistré.') }
+  async function togglePush() { setBusy(true); setErr(''); const r = pushOn ? await disablePush() : await enablePush(); if (r) setErr(r); else setPushOn(!pushOn); setBusy(false) }
+  async function leave() {
+    if (!confirm('Quitter votre espace DUO ? Si votre partenaire est déjà parti, TOUT l’espace (messages, souvenirs, jeux) sera supprimé définitivement.')) return
+    const { error } = await sb.rpc('duo_leave_space'); if (error) setErr(error.message); else onLeft()
+  }
+  return <section><div className="page-intro"><span className="eyebrow">VOTRE COMPTE</span><h2>Mon profil</h2></div>
+    <form className="card" onSubmit={saveName}><h3>Pseudo</h3><input value={name} onChange={e => setName(e.target.value)} maxLength={40} placeholder="Votre pseudo" /><button className="btn">Enregistrer</button></form>
+    <div className="card stack"><h3>Application</h3>
+      {isStandalone() ? <p className="note">DUO est installée sur cet appareil ✓</p>
+        : inst.canInstall ? <button className="btn" onClick={inst.install}>Installer DUO sur cet appareil</button>
+        : isIOS() ? <p className="note">Sur iPhone : touchez le bouton Partager de Safari, puis « Sur l’écran d’accueil ».</p>
+        : <p className="note">Dans le menu de votre navigateur, choisissez « Installer l’application » ou « Ajouter à l’écran d’accueil ».</p>}
+    </div>
+    <div className="card stack"><h3>Notifications</h3>
+      {pushSupported()
+        ? <><button className={'btn' + (pushOn ? ' ghost' : '')} disabled={busy} onClick={togglePush}>{pushOn ? 'Désactiver les notifications' : 'Activer les notifications'}</button><p className="note">Vous serez prévenu(e) à chaque nouveau message de votre partenaire.</p></>
+        : <p className="note">{isIOS() && !isStandalone() ? 'Sur iPhone, installez d’abord DUO sur l’écran d’accueil, puis rouvrez-la d’ici pour activer les notifications.' : 'Les notifications ne sont pas disponibles ici (navigateur non compatible ou configuration incomplète).'}</p>}
+    </div>
+    {msg && <p className="note">{msg}</p>}{err && <p className="note err">{err}</p>}
+    <div className="stack"><button className="btn ghost" onClick={() => sb.auth.signOut()}>Se déconnecter</button><button className="btn danger" onClick={leave}>Quitter l’espace</button></div></section>
+}
