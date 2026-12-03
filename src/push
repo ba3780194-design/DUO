@@ -1,0 +1,48 @@
+import { useEffect, useState } from 'react'
+import { supabase as sb } from './supabase'
+
+const KEY = import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined
+type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
+
+export function registerSW() { if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}) }
+export const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent)
+export const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || (navigator as unknown as { standalone?: boolean }).standalone === true
+export const pushSupported = () => !!KEY && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+
+function keyBytes(b64: string) {
+  const s = (b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')
+  const raw = atob(s); const out = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i)
+  return out
+}
+async function reg() { return navigator.serviceWorker.ready }
+export async function hasSubscription() { return !!(await (await reg()).pushManager.getSubscription()) }
+
+/** Retourne un message d'erreur, ou null si tout va bien. */
+export async function enablePush(): Promise<string | null> {
+  try {
+    if ((await Notification.requestPermission()) !== 'granted') return 'Notifications refusées. Autorisez-les dans les réglages du navigateur.'
+    const r = await reg()
+    const sub = (await r.pushManager.getSubscription()) ?? (await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(KEY!) as BufferSource }))
+    const j = sub.toJSON()
+    const { error } = await sb.rpc('duo_save_push', { p_endpoint: sub.endpoint, p_p256dh: j.keys?.p256dh, p_auth: j.keys?.auth })
+    return error ? error.message : null
+  } catch (e) { return e instanceof Error ? e.message : 'Activation impossible.' }
+}
+export async function disablePush(): Promise<string | null> {
+  try {
+    const sub = await (await reg()).pushManager.getSubscription()
+    if (sub) { await sb.rpc('duo_remove_push', { p_endpoint: sub.endpoint }); await sub.unsubscribe() }
+    return null
+  } catch (e) { return e instanceof Error ? e.message : 'Désactivation impossible.' }
+}
+
+export function useInstall() {
+  const [ev, setEv] = useState<InstallEvent | null>(null)
+  useEffect(() => {
+    const h = (e: Event) => { e.preventDefault(); setEv(e as InstallEvent) }
+    window.addEventListener('beforeinstallprompt', h)
+    return () => window.removeEventListener('beforeinstallprompt', h)
+  }, [])
+  return { canInstall: !!ev, install: async () => { if (!ev) return; await ev.prompt(); await ev.userChoice; setEv(null) } }
+}
