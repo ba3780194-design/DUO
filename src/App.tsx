@@ -1,54 +1,132 @@
-import { useEffect, useRef, useState, FormEvent } from 'react'
-import type { Session } from '@supabase/supabase-js' 
+
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import type { Session } from '@supabase/supabase-js'
 import { supabase as sb } from './supabase'
 
-type Couple = { id: string; name: string | null; met_on: string | null }
-type Msg = { id: string; sender_id: string; body: string | null; read_at: string | null; created_at: string }
-type Mood = { id: string; user_id: string; mood: number; note: string | null; day: string }
-type Memory = { id: string; title: string; body: string | null; happened_on: string }
+type Space = {
+  id: string
+  name: string
+  invite_code?: string
+  created_at: string
+}
+type Msg = {
+  id: string
+  sender_id: string
+  content: string
+  created_at: string
+}
+type Memory = {
+  id: string
+  title: string
+  description: string | null
+  memory_date: string
+}
+type Mood = {
+  id: string
+  user_id: string
+  mood: string
+  note: string | null
+  created_at: string
+}
+
 const EMOJI = ['😔', '😕', '😐', '🙂', '😍']
 
 export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined)
+
   useEffect(() => {
     sb.auth.getSession().then(({ data }) => setSession(data.session))
-    const { data } = sb.auth.onAuthStateChange((_e, s) => setSession(s))
+    const { data } = sb.auth.onAuthStateChange((_event, s) => setSession(s))
     return () => data.subscription.unsubscribe()
   }, [])
-  if (session === undefined) return <div className="center">…</div>
+
+  if (session === undefined) return <div className="center">Chargement de DUO…</div>
   return session ? <Private session={session} /> : <Auth />
 }
 
 function Auth() {
   const [mode, setMode] = useState<'in' | 'up' | 'reset'>('in')
-  const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [pw, setPw] = useState('')
+  const [name, setName] = useState('')
   const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+
   async function submit(e: FormEvent) {
-    e.preventDefault(); setMsg('')
-    if (mode === 'reset') {
-      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin })
-      return setMsg(error ? error.message : 'Un lien de réinitialisation vient d’être envoyé.')
+    e.preventDefault()
+    setMsg('')
+    setBusy(true)
+
+    try {
+      if (mode === 'reset') {
+        const { error } = await sb.auth.resetPasswordForEmail(email, {
+          redirectTo: location.origin
+        })
+        setMsg(error ? error.message : 'Lien de réinitialisation envoyé.')
+        return
+      }
+
+      const { error, data } = mode === 'up'
+        ? await sb.auth.signUp({
+            email,
+            password: pw,
+            options: { data: { display_name: name } }
+          })
+        : await sb.auth.signInWithPassword({ email, password: pw })
+
+      if (error) setMsg(error.message)
+      else if (mode === 'up' && !data.session) {
+        setMsg('Compte créé ! Confirme ton adresse email pour te connecter.')
+      }
+    } finally {
+      setBusy(false)
     }
-    const { error, data } = mode === 'up'
-      ? await sb.auth.signUp({ email, password: pw, options: { data: { display_name: name } } })
-      : await sb.auth.signInWithPassword({ email, password: pw })
-    if (error) setMsg(error.message)
-    else if (mode === 'up' && !data.session) setMsg('Compte créé. Confirmez votre email pour vous connecter.')
   }
+
   return (
     <main className="auth">
       <h1 className="logo">DUO</h1>
-      <p className="tag">Votre espace à deux, rien qu’à vous.</p>
+      <p className="tag">Deux personnes. Une histoire. Un univers.</p>
+
       <form className="card" onSubmit={submit}>
-        {mode === 'up' && <input placeholder="Pseudonyme" value={name} onChange={e => setName(e.target.value)} required />}
-        <input type="email" placeholder="Email" value={email} onChange={e => setEmail(e.target.value)} required />
-        {mode !== 'reset' && <input type="password" minLength={8} placeholder="Mot de passe (8 caractères min.)" value={pw} onChange={e => setPw(e.target.value)} required />}
-        <button className="btn">{mode === 'in' ? 'Se connecter' : mode === 'up' ? 'Créer mon compte' : 'Envoyer le lien'}</button>
+        {mode === 'up' && (
+          <input
+            placeholder="Ton pseudonyme"
+            value={name}
+            onChange={e => setName(e.target.value)}
+            required
+          />
+        )}
+
+        <input
+          type="email"
+          placeholder="Adresse email"
+          value={email}
+          onChange={e => setEmail(e.target.value)}
+          required
+        />
+
+        {mode !== 'reset' && (
+          <input
+            type="password"
+            minLength={8}
+            placeholder="Mot de passe (8 caractères minimum)"
+            value={pw}
+            onChange={e => setPw(e.target.value)}
+            required
+          />
+        )}
+
+        <button className="btn" disabled={busy}>
+          {busy ? 'Patiente…' : mode === 'in' ? 'Se connecter' : mode === 'up' ? 'Créer mon compte' : 'Envoyer le lien'}
+        </button>
+
         {msg && <p className="note">{msg}</p>}
+
         <div className="links">
-          {mode !== 'in' && <a onClick={() => setMode('in')}>Connexion</a>}
-          {mode !== 'up' && <a onClick={() => setMode('up')}>Inscription</a>}
-          {mode === 'in' && <a onClick={() => setMode('reset')}>Mot de passe oublié</a>}
+          {mode !== 'in' && <a onClick={() => { setMode('in'); setMsg('') }}>Connexion</a>}
+          {mode !== 'up' && <a onClick={() => { setMode('up'); setMsg('') }}>Inscription</a>}
+          {mode === 'in' && <a onClick={() => { setMode('reset'); setMsg('') }}>Mot de passe oublié</a>}
         </div>
       </form>
     </main>
@@ -57,90 +135,188 @@ function Auth() {
 
 function Private({ session }: { session: Session }) {
   const uid = session.user.id
-  const [couple, setCouple] = useState<Couple | null | undefined>(undefined)
-  const [names, setNames] = useState<Record<string, string>>({})
+  const [space, setSpace] = useState<Space | null | undefined>(undefined)
+  const [error, setError] = useState('')
+
   async function load() {
-    const { data: m } = await sb.from('couple_members').select('couple_id').eq('user_id', uid).maybeSingle()
-    if (!m) return setCouple(null)
-    const { data: c } = await sb.from('couples').select('*').eq('id', m.couple_id).single()
-    const { data: p } = await sb.from('profiles').select('id,display_name')
-    setNames(Object.fromEntries((p ?? []).map(x => [x.id, x.display_name])))
-    setCouple(c)
+    setError('')
+
+    const { data: member, error: memberError } = await sb
+      .from('duo_members')
+      .select('space_id')
+      .eq('user_id', uid)
+      .maybeSingle()
+
+    if (memberError) {
+      setError(memberError.message)
+      setSpace(null)
+      return
+    }
+
+    if (!member) {
+      setSpace(null)
+      return
+    }
+
+    const { data, error: spaceError } = await sb
+      .from('duo_spaces')
+      .select('id,name,created_at')
+      .eq('id', member.space_id)
+      .single()
+
+    if (spaceError) {
+      setError(spaceError.message)
+      setSpace(null)
+      return
+    }
+
+    setSpace(data)
   }
-  useEffect(() => { load() }, [])
-  if (couple === undefined) return <div className="center">…</div>
-  if (!couple) return <Setup onDone={load} />
-  return <Shell couple={couple} uid={uid} names={names} onLeft={load} />
+
+  useEffect(() => { load() }, [uid])
+
+  if (space === undefined) return <div className="center">Chargement de ton espace…</div>
+  if (!space) return <Setup onDone={load} error={error} />
+
+  return <Shell space={space} uid={uid} />
 }
 
-function Setup({ onDone }: { onDone: () => void }) {
-  const [name, setName] = useState(''); const [date, setDate] = useState(''); const [code, setCode] = useState('')
-  const [created, setCreated] = useState(''); const [err, setErr] = useState('')
+function Setup({ onDone, error: initialError }: { onDone: () => void; error: string }) {
+  const [name, setName] = useState('Notre univers')
+  const [code, setCode] = useState('')
+  const [created, setCreated] = useState('')
+  const [err, setErr] = useState(initialError)
+  const [busy, setBusy] = useState(false)
+
   async function create(e: FormEvent) {
-    e.preventDefault(); setErr('')
-    const { data, error } = await sb.rpc('create_couple', { p_name: name || null, p_met_on: date || null })
-    if (error) setErr(error.message); else setCreated(data)
+    e.preventDefault()
+    setErr('')
+    setBusy(true)
+
+    try {
+      const { data, error } = await sb.rpc('duo_create_space', {
+        p_name: name
+      })
+
+      if (error) {
+        setErr(error.message)
+        return
+      }
+
+      const result = data as { invite_code?: string } | null
+      if (!result?.invite_code) {
+        setErr('Espace créé, mais le code invitation est introuvable.')
+        return
+      }
+
+      setCreated(result.invite_code)
+    } finally {
+      setBusy(false)
+    }
   }
+
   async function join(e: FormEvent) {
-    e.preventDefault(); setErr('')
-    const { error } = await sb.rpc('join_couple', { p_code: code })
-    if (error) setErr(error.message); else onDone()
+    e.preventDefault()
+    setErr('')
+    setBusy(true)
+
+    try {
+      const { error } = await sb.rpc('duo_join_space', {
+        p_invite_code: code.trim()
+      })
+
+      if (error) {
+        setErr(error.message)
+        return
+      }
+
+      onDone()
+    } finally {
+      setBusy(false)
+    }
   }
-  if (created) return (
-    <main className="auth"><div className="card">
-      <h2>Votre espace est prêt</h2>
-      <p>Transmettez ce code à votre partenaire (valable 7 jours) :</p>
-      <p className="code">{created}</p>
-      <button className="btn" onClick={onDone}>Entrer dans DUO</button>
-    </div></main>
-  )
+
+  if (created) {
+    return (
+      <main className="auth">
+        <h1 className="logo">DUO</h1>
+        <div className="card">
+          <h2>Votre univers est prêt ❤️</h2>
+          <p>Partage ce code avec ton partenaire :</p>
+          <p className="code">{created}</p>
+          <button className="btn" onClick={onDone}>Entrer dans DUO</button>
+        </div>
+      </main>
+    )
+  }
+
   return (
     <main className="auth">
       <h1 className="logo">DUO</h1>
+      <p className="tag">Votre histoire commence ici.</p>
+
       <form className="card" onSubmit={create}>
-        <h2>Créer notre espace</h2>
-        <input placeholder="Nom du couple (facultatif)" value={name} onChange={e => setName(e.target.value)} />
-        <label className="note">Date de rencontre</label>
-        <input type="date" value={date} onChange={e => setDate(e.target.value)} />
-        <button className="btn">Créer et obtenir un code</button>
+        <h2>Créer notre univers</h2>
+        <input
+          placeholder="Nom de votre espace"
+          value={name}
+          onChange={e => setName(e.target.value)}
+          required
+        />
+        <button className="btn" disabled={busy}>
+          Créer mon espace
+        </button>
       </form>
+
       <form className="card" onSubmit={join}>
         <h2>Rejoindre mon partenaire</h2>
-        <input placeholder="Code d’invitation" value={code} onChange={e => setCode(e.target.value)} required />
-        <button className="btn ghost">Rejoindre</button>
+        <input
+          placeholder="Code d'invitation"
+          value={code}
+          onChange={e => setCode(e.target.value)}
+          required
+        />
+        <button className="btn ghost" disabled={busy}>
+          Rejoindre
+        </button>
       </form>
+
       {err && <p className="note err">{err}</p>}
       <a className="note" onClick={() => sb.auth.signOut()}>Se déconnecter</a>
     </main>
   )
 }
 
-function Shell({ couple, uid, names, onLeft }: { couple: Couple; uid: string; names: Record<string, string>; onLeft: () => void }) {
-  const [tab, setTab] = useState<'home' | 'chat' | 'mood' | 'story' | 'me'>('home')
-  const [unread, setUnread] = useState(0)
-  useEffect(() => {
-    const refresh = async () => {
-      const { count } = await sb.from('notifications').select('id', { count: 'exact', head: true }).eq('user_id', uid).eq('type', 'message').is('read_at', null)
-      setUnread(count ?? 0)
-    }
-    refresh()
-    const ch = sb.channel('notif').on('postgres_changes', { event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${uid}` }, refresh).subscribe()
-    return () => { sb.removeChannel(ch) }
-  }, [uid])
-  const tabs = [['home', 'Accueil', '✦'], ['chat', 'Messages', '✉'], ['story', 'Histoire', '❖'], ['mood', 'Humeur', '☾'], ['me', 'Profil', '●']] as const
+function Shell({ space, uid }: { space: Space; uid: string }) {
+  const [tab, setTab] = useState<'home' | 'chat' | 'story' | 'mood' | 'me'>('home')
+
+  const tabs = [
+    ['home', 'Accueil', '✦'],
+    ['chat', 'Messages', '✉'],
+    ['story', 'Histoire', '❖'],
+    ['mood', 'Humeur', '☾'],
+    ['me', 'Profil', '●']
+  ] as const
+
   return (
     <div className="shell">
       <div className="view">
-        {tab === 'home' && <Home couple={couple} names={names} uid={uid} />}
-        {tab === 'chat' && <Chat couple={couple} uid={uid} />}
-        {tab === 'story' && <Story couple={couple} />}
-        {tab === 'mood' && <Moods couple={couple} uid={uid} names={names} />}
-        {tab === 'me' && <Me names={names} uid={uid} onLeft={onLeft} />}
+        {tab === 'home' && <Home space={space} />}
+        {tab === 'chat' && <Chat space={space} uid={uid} />}
+        {tab === 'story' && <Story space={space} uid={uid} />}
+        {tab === 'mood' && <Moods space={space} uid={uid} />}
+        {tab === 'me' && <Me />}
       </div>
+
       <nav className="tabbar">
-        {tabs.map(([k, l, i]) => (
-          <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
-            <span>{i}{k === 'chat' && unread > 0 && <b className="dot">{unread}</b>}</span>{l}
+        {tabs.map(([key, label, symbol]) => (
+          <button
+            key={key}
+            className={tab === key ? 'on' : ''}
+            onClick={() => setTab(key)}
+          >
+            <span>{symbol}</span>
+            {label}
           </button>
         ))}
       </nav>
@@ -148,148 +324,288 @@ function Shell({ couple, uid, names, onLeft }: { couple: Couple; uid: string; na
   )
 }
 
-function Home({ couple, names, uid }: { couple: Couple; names: Record<string, string>; uid: string }) {
-  const ids = Object.keys(names)
-  const me = names[uid]; const other = ids.filter(i => i !== uid).map(i => names[i])[0]
-  const days = couple.met_on ? Math.floor((Date.now() - new Date(couple.met_on).getTime()) / 864e5) : null
-  let next = ''
-  if (couple.met_on) {
-    const d = new Date(couple.met_on); const n = new Date(); d.setFullYear(n.getFullYear())
-    if (d < new Date(n.toDateString())) d.setFullYear(n.getFullYear() + 1)
-    next = d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })
-  }
+function Home({ space }: { space: Space }) {
   return (
     <section>
       <div className="hero">
-        <p className="names">{me} <i>&amp;</i> {other ?? 'en attente…'}</p>
-        {days !== null && <><p className="big">{days}</p><p className="note">jours ensemble</p></>}
-        {days === null && <p className="note">Ajoutez votre date de rencontre pour compter vos jours.</p>}
+        <p className="names">Bienvenue dans</p>
+        <h1 className="logo">{space.name}</h1>
+        <p className="note">Deux personnes. Une histoire. Un univers.</p>
+        <p className="big">♥</p>
+        <p className="note">Votre espace privé à deux.</p>
       </div>
-      {!other && <div className="card"><p>Votre partenaire n’a pas encore rejoint l’espace. Partagez-lui votre code d’invitation.</p></div>}
-      {next && <div className="card"><p className="note">Prochain anniversaire</p><p>{next}</p></div>}
+
+      <div className="card">
+        <h2>Votre univers commence ici</h2>
+        <p>Échangez des messages, gardez vos souvenirs et partagez vos humeurs.</p>
+      </div>
     </section>
   )
 }
 
-function Chat({ couple, uid }: { couple: Couple; uid: string }) {
-  const [list, setList] = useState<Msg[]>([]); const [text, setText] = useState('')
+function Chat({ space, uid }: { space: Space; uid: string }) {
+  const [list, setList] = useState<Msg[]>([])
+  const [message, setMessage] = useState('')
+  const [err, setErr] = useState('')
   const end = useRef<HTMLDivElement>(null)
+
   async function load() {
-    const { data } = await sb.from('messages').select('*').eq('couple_id', couple.id).order('created_at').limit(200)
-    setList(data ?? [])
-    await sb.from('messages').update({ read_at: new Date().toISOString() }).eq('couple_id', couple.id).neq('sender_id', uid).is('read_at', null)
-    await sb.from('notifications').update({ read_at: new Date().toISOString() }).eq('user_id', uid).eq('type', 'message').is('read_at', null)
+    const { data, error } = await sb
+      .from('duo_messages')
+      .select('id,sender_id,content,created_at')
+      .eq('space_id', space.id)
+      .order('created_at')
+      .limit(200)
+
+    if (error) setErr(error.message)
+    else setList(data ?? [])
   }
+
   useEffect(() => {
     load()
-    const ch = sb.channel('msgs').on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `couple_id=eq.${couple.id}` }, load).subscribe()
-    return () => { sb.removeChannel(ch) }
-  }, [])
-  useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }) }, [list.length])
+    const channel = sb.channel(`duo-messages-${space.id}`)
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'duo_messages',
+        filter: `space_id=eq.${space.id}`
+      }, load)
+      .subscribe()
+
+    return () => { sb.removeChannel(channel) }
+  }, [space.id])
+
+  useEffect(() => {
+    end.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [list.length])
+
   async function send(e: FormEvent) {
-    e.preventDefault(); const body = text.trim(); if (!body) return
-    setText('')
-    await sb.from('messages').insert({ couple_id: couple.id, sender_id: uid, body })
+    e.preventDefault()
+    const content = message.trim()
+    if (!content) return
+
+    setErr('')
+    const { error } = await sb.from('duo_messages').insert({
+      space_id: space.id,
+      sender_id: uid,
+      content
+    })
+
+    if (error) {
+      setErr(error.message)
+      return
+    }
+
+    setMessage('')
+    load()
   }
+
   return (
     <section className="chat">
+      <h2>Nos messages</h2>
       <div className="msgs">
-        {list.length === 0 && <p className="note">Écrivez votre premier message.</p>}
-        {list.map(m => (
-          <div key={m.id} className={'bubble ' + (m.sender_id === uid ? 'mine' : '')}>
-            {m.body}
-            <small>{new Date(m.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}{m.sender_id === uid && m.read_at ? ' · Lu' : ''}</small>
+        {list.length === 0 && <p className="note">Écrivez votre premier message ❤️</p>}
+
+        {list.map(item => (
+          <div key={item.id} className={'bubble ' + (item.sender_id === uid ? 'mine' : '')}>
+            {item.content}
+            <small>
+              {new Date(item.created_at).toLocaleTimeString('fr-FR', {
+                hour: '2-digit',
+                minute: '2-digit'
+              })}
+            </small>
           </div>
         ))}
         <div ref={end} />
       </div>
+
+      {err && <p className="note err">{err}</p>}
+
       <form className="compose" onSubmit={send}>
-        <input value={text} onChange={e => setText(e.target.value)} placeholder="Votre message" />
+        <input
+          value={message}
+          onChange={e => setMessage(e.target.value)}
+          placeholder="Écris un message…"
+          maxLength={5000}
+        />
         <button className="btn">Envoyer</button>
       </form>
     </section>
   )
 }
 
-function Story({ couple }: { couple: Couple }) {
+function Story({ space, uid }: { space: Space; uid: string }) {
   const [items, setItems] = useState<Memory[]>([])
-  const [title, setTitle] = useState(''); const [body, setBody] = useState(''); const [date, setDate] = useState(new Date().toISOString().slice(0, 10))
-  const load = async () => {
-    const { data } = await sb.from('memories').select('id,title,body,happened_on').eq('couple_id', couple.id).order('happened_on', { ascending: false })
-    setItems(data ?? [])
+  const [title, setTitle] = useState('')
+  const [body, setBody] = useState('')
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10))
+  const [err, setErr] = useState('')
+
+  async function load() {
+    const { data, error } = await sb
+      .from('duo_memories')
+      .select('id,title,description,memory_date')
+      .eq('space_id', space.id)
+      .order('memory_date', { ascending: false })
+
+    if (error) setErr(error.message)
+    else setItems(data ?? [])
   }
-  useEffect(() => { load() }, [])
+
+  useEffect(() => { load() }, [space.id])
+
   async function add(e: FormEvent) {
     e.preventDefault()
-    await sb.from('memories').insert({ couple_id: couple.id, title, body: body || null, happened_on: date })
-    setTitle(''); setBody(''); load()
+    setErr('')
+
+    const { error } = await sb.from('duo_memories').insert({
+      space_id: space.id,
+      created_by: uid,
+      title,
+      description: body || null,
+      memory_date: date
+    })
+
+    if (error) {
+      setErr(error.message)
+      return
+    }
+
+    setTitle('')
+    setBody('')
+    load()
   }
+
   return (
     <section>
       <h2>Notre histoire</h2>
+
       <form className="card" onSubmit={add}>
-        <input placeholder="Titre du souvenir" value={title} onChange={e => setTitle(e.target.value)} required />
-        <textarea placeholder="Racontez…" value={body} onChange={e => setBody(e.target.value)} />
+        <input
+          placeholder="Titre du souvenir"
+          value={title}
+          onChange={e => setTitle(e.target.value)}
+          required
+        />
+        <textarea
+          placeholder="Racontez ce beau moment…"
+          value={body}
+          onChange={e => setBody(e.target.value)}
+        />
         <input type="date" value={date} onChange={e => setDate(e.target.value)} required />
-        <button className="btn">Ajouter</button>
+        <button className="btn">Ajouter ce souvenir</button>
       </form>
+
+      {err && <p className="note err">{err}</p>}
+
       <ol className="timeline">
-        {items.map(m => (
-          <li key={m.id}><time>{new Date(m.happened_on).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}</time><h3>{m.title}</h3>{m.body && <p>{m.body}</p>}</li>
+        {items.map(item => (
+          <li key={item.id}>
+            <time>{new Date(item.memory_date).toLocaleDateString('fr-FR', {
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric'
+            })}</time>
+            <h3>{item.title}</h3>
+            {item.description && <p>{item.description}</p>}
+          </li>
         ))}
       </ol>
     </section>
   )
 }
 
-function Moods({ couple, uid, names }: { couple: Couple; uid: string; names: Record<string, string> }) {
+function Moods({ space, uid }: { space: Space; uid: string }) {
   const [rows, setRows] = useState<Mood[]>([])
-  const load = async () => {
-    const { data } = await sb.from('daily_moods').select('*').eq('couple_id', couple.id).order('day', { ascending: false }).limit(60)
-    setRows(data ?? [])
+  const [err, setErr] = useState('')
+
+  async function load() {
+    const { data, error } = await sb
+      .from('duo_moods')
+      .select('id,user_id,mood,note,created_at')
+      .eq('space_id', space.id)
+      .order('created_at', { ascending: false })
+      .limit(60)
+
+    if (error) setErr(error.message)
+    else setRows(data ?? [])
   }
+
   useEffect(() => {
     load()
-    const ch = sb.channel('moods').on('postgres_changes', { event: '*', schema: 'public', table: 'daily_moods', filter: `couple_id=eq.${couple.id}` }, load).subscribe()
-    return () => { sb.removeChannel(ch) }
-  }, [])
-  async function pick(mood: number) {
-    await sb.from('daily_moods').upsert({ couple_id: couple.id, user_id: uid, mood, day: new Date().toISOString().slice(0, 10) }, { onConflict: 'user_id,day' })
-    load()
+    const channel = sb.channel(`duo-moods-${space.id}`)
+      .on('postgres_changes', {
+        event: '*',
+        schema: 'public',
+        table: 'duo_moods',
+        filter: `space_id=eq.${space.id}`
+      }, load)
+      .subscribe()
+
+    return () => { sb.removeChannel(channel) }
+  }, [space.id])
+
+  async function pick(mood: string) {
+    setErr('')
+    const { error } = await sb.from('duo_moods').insert({
+      space_id: space.id,
+      user_id: uid,
+      mood
+    })
+
+    if (error) setErr(error.message)
+    else load()
   }
-  const today = new Date().toISOString().slice(0, 10)
-  const mine = rows.find(r => r.user_id === uid && r.day === today)
+
   return (
     <section>
       <h2>Notre humeur</h2>
-      <div className="card"><p>Comment vous sentez-vous aujourd’hui ?</p>
-        <div className="moods">{EMOJI.map((e, i) => <button key={i} className={mine?.mood === i + 1 ? 'on' : ''} onClick={() => pick(i + 1)} aria-label={`Humeur ${i + 1} sur 5`}>{e}</button>)}</div>
+
+      <div className="card">
+        <p>Comment te sens-tu aujourd'hui ?</p>
+        <div className="moods">
+          {EMOJI.map(emoji => (
+            <button
+              key={emoji}
+              onClick={() => pick(emoji)}
+              aria-label={`Choisir ${emoji}`}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
       </div>
-      <ul className="hist">{rows.map(r => <li key={r.id}><span>{EMOJI[r.mood - 1]}</span><b>{names[r.user_id]}</b><time>{new Date(r.day).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })}</time></li>)}</ul>
+
+      {err && <p className="note err">{err}</p>}
+
+      <ul className="hist">
+        {rows.map(row => (
+          <li key={row.id}>
+            <span>{row.mood}</span>
+            <b>{row.user_id === uid ? 'Moi' : 'Mon partenaire'}</b>
+            <time>{new Date(row.created_at).toLocaleDateString('fr-FR', {
+              day: 'numeric',
+              month: 'short'
+            })}</time>
+          </li>
+        ))}
+      </ul>
     </section>
   )
 }
 
-function Me({ names, uid, onLeft }: { names: Record<string, string>; uid: string; onLeft: () => void }) {
-  const [name, setName] = useState(names[uid] ?? ''); const [ok, setOk] = useState('')
-  async function save(e: FormEvent) {
-    e.preventDefault()
-    const { error } = await sb.from('profiles').update({ display_name: name }).eq('id', uid)
-    setOk(error ? error.message : 'Enregistré.')
-  }
-  async function leave() {
-    if (!confirm('Quitter le couple ? Si vous êtes le dernier membre, tout l’espace (messages, souvenirs) sera supprimé définitivement.')) return
-    const { error } = await sb.rpc('leave_couple'); if (error) alert(error.message); else onLeft()
-  }
+function Me() {
   return (
     <section>
-      <h2>Profil</h2>
-      <form className="card" onSubmit={save}>
-        <input value={name} onChange={e => setName(e.target.value)} required maxLength={40} />
-        <button className="btn">Enregistrer</button>{ok && <p className="note">{ok}</p>}
-      </form>
-      <button className="btn ghost" onClick={() => sb.auth.signOut()}>Se déconnecter</button>
-      <button className="btn danger" onClick={leave}>Quitter le couple</button>
+      <h2>Mon profil</h2>
+      <div className="card">
+        <p>Ton compte DUO est actif.</p>
+        <p className="note">Ton espace privé est accessible uniquement à ses membres.</p>
+      </div>
+      <button className="btn ghost" onClick={() => sb.auth.signOut()}>
+        Se déconnecter
+      </button>
     </section>
   )
 }
